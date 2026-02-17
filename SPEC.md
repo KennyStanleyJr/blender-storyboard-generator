@@ -1,8 +1,8 @@
 # Blender Storyboard-from-Text — Specification
 
-**Version:** 0.4 (draft)  
-**Last updated:** 2025-02-16  
-**Status:** Planning — no code yet
+**Version:** 0.5  
+**Last updated:** 2025-02-17  
+**Status:** Implemented — addon delivered (Blender 4.0+); Replicate API, local Stable Diffusion, and placeholder modes
 
 ---
 
@@ -275,12 +275,12 @@ Rendering or “preview” (image sequence or video) can be a later phase.
 
 | Phase | Scope | Notes |
 |-------|--------|-------|
-| **0** | Spec and format | This document; agree on description format, layout type, and B&W drawing pipeline. |
-| **1** | Parser + minimal layout | Parse newline-separated lines → N shots; create N panel planes + cameras in a grid; use **placeholder images** so pipeline works. One collection. |
-| **2** | B&W drawing generation | Text-to-image per shot with **black-and-white / line-art style**; one image per shot; wire into pipeline (API or local model). |
-| **3** | UI and addon shell | Panel with text box and “Generate” / “Clear”; wire to parser, image generator, and layout. |
+| **0** | Spec and format | Done. |
+| **1** | Parser + minimal layout | Done. Placeholder images, grid + VSE one-scene-per-shot. |
+| **2** | B&W drawing generation | Done. Replicate API (cloud), local Stable Diffusion, B&W post-process. |
+| **3** | UI and addon shell | Done. Panel, Generate/Clear, preferences (image source, API token, Python path). |
 | **4** | Labels and naming | Per-shot text objects or annotations; consistent naming and sub-collections. |
-| **5** | Layout options | Choice of grid vs timeline (keyframed); optional “one camera per shot” vs “single camera keyframed”. |
+| **5** | Layout options | Grid vs VSE implemented; keyframed single camera optional. |
 | **6** | Keyword parsing | Optional extraction of WIDE/CLOSE-UP/PAN etc. to adjust default framing and movement. |
 | **7** | Polish | Preferences, drawing style choice, load/save description, export storyboard images. |
 | **Future** | Optional AI | Use external API to split or enrich description (e.g. “forest scene with character” → suggested shot list). |
@@ -292,24 +292,31 @@ Rendering or “preview” (image sequence or video) can be a later phase.
 - **Layout default:** Prefer “grid of cameras” or “single camera with keyframes” as the first implementation?
 - **Overwrite behavior:** Always replace entire storyboard on Generate, or support “append shots” / “update shot 3 only”?
 - **Aspect ratio:** Fixed 16:9, or configurable (e.g. 16:9, 4:3, 2.39:1)?
-- **Blender version:** Minimum supported version (e.g. 3.6 LTS)?
+- **Blender version:** Minimum supported version is **4.0** (see addon `bl_info`). LTS 4.2+ recommended.
 
 ---
 
-## 9. File and Project Structure (Proposed)
+## 9. File and Project Structure
 
 ```
 blender-storyboard-script/
   SPEC.md                 # This specification (living document)
-  README.md               # Short project overview and how to run/addon install
-  src/                    # Or root if addon is single-folder
+  README.md               # Project overview, install, usage, AI options
+  LICENSE                 # GPL-3.0-or-later
+  .gitignore
+  setup_ai_venv.bat       # Windows: create venv for local SD
+  setup_ai_venv.sh        # Mac/Linux: create venv for local SD
+  requirements-external.txt  # Python deps for local SD (torch, diffusers, etc.)
+  storyboard_from_text/   # Addon package (install this folder or zip it)
     __init__.py           # Addon entry (bl_info, register, unregister)
     ui.py                 # Panel and operators
-  parser.py             # Text → list of shot descriptors
-  image_gen.py          # Shot description → B&W drawing image (API or local; placeholder for Phase 1)
-  layout.py             # Shot descriptors + image paths → Blender objects (panel planes, textures, cameras)
-  tests/                  # Optional: unit tests for parser
-  docs/                   # Optional: extra notes, screenshots
+    parser.py             # Text → list of shot descriptors
+    image_gen.py          # Placeholder + Replicate API + external SD bridge
+    standalone_image_gen.py  # Run by external Python: SD + B&W post-process
+    layout.py             # Blender layout: planes, cameras, VSE strips
+    run_install_ai_deps.py   # Script to install AI deps into Blender's Python
+    INSTALL.txt           # Detailed install & troubleshooting (Replicate, local SD, errors)
+    requirements-external.txt  # Same as root; used by addon when installing deps
 ```
 
 ---
@@ -320,7 +327,8 @@ blender-storyboard-script/
 - **0.2 (2025-02-16):** Each scene text interpreted as a **black-and-white drawing**; added §3.3 (B&W drawing generation), updated workflow, layout, data flow, output table, phases, open questions, and project structure (`image_gen.py`).
 - **0.3 (2025-02-16):** **Free, local** image generation: added **§4.6 Local free image generation** — Stable Diffusion via Hugging Face diffusers (with small-SD option), mandatory post-processing (grayscale + threshold) for guaranteed B&W and **very simplified** output; addon calls external Python for image gen; style set to black and white, very simplified.
 - **0.4 (2025-02-16):** **Addon delivery** and **Blender built-in storyboard mode**: Delivered as a **Blender addon** (install via Preferences → Add-ons). Storyboard is created **using Blender’s built-in Storyboarding workflow** — one scene per shot, Scene strips in the VSE (Edit scene), Sync Scene for navigation; added **§4.7 Integration with Blender’s built-in Storyboarding mode**; §3.4 and workflow updated for VSE + one-scene-per-shot; optional single-scene grid fallback.
+- **0.5 (2025-02-17):** Spec updated for GitHub: status set to **Implemented**; §9 reflects actual project structure (addon package `storyboard_from_text/`, INSTALL.txt, run_install_ai_deps.py, setup scripts, LICENSE). Addon supports Replicate API (cloud), local Stable Diffusion, and placeholder panels.
 
 ---
 
-*This spec is intended to be updated as we make decisions and before coding. Once stable, it will drive implementation and testing.*
+*This spec is the single source of truth for behavior and roadmap. It is updated as the project evolves.*

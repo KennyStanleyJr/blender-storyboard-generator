@@ -2,6 +2,8 @@
 
 A Blender addon that generates a storyboard from text descriptions. Type or paste scene/shot descriptions, and the addon creates B&W panels with cameras — integrating with Blender's built-in Storyboarding workflow when available.
 
+**Requirements:** Blender 4.0+. For AI-generated images: Replicate API (cloud) or local Stable Diffusion; otherwise gray placeholder panels.
+
 ## Features
 
 - **Text input:** One line or paragraph per shot; supports `---` separator and formats like `1. Description` or `SHOT 1: Description`
@@ -11,10 +13,12 @@ A Blender addon that generates a storyboard from text descriptions. Type or past
 
 ## Installation
 
-1. Download or clone this repository
-2. In Blender: **Edit → Preferences → Add-ons**
-3. Click **Install…** and select the `storyboard_from_text` folder (or a zip of it)
-4. Enable **Storyboard from Text** in the list
+1. **Clone or download** this repository (e.g. `git clone <repo-url>` or Download ZIP from GitHub).
+2. In Blender: **Edit → Preferences → Add-ons**.
+3. Click **Install…** and select the **`storyboard_from_text`** folder (or a zip of that folder — the zip must contain the folder, not just the files inside it).
+4. Enable **Storyboard from Text** in the list.
+
+For **detailed install steps, Replicate vs local SD, and troubleshooting** (API errors, “Failed to load model”, where the UI appears), see **[storyboard_from_text/INSTALL.txt](storyboard_from_text/INSTALL.txt)**.
 
 ## Usage
 
@@ -101,26 +105,37 @@ When not using AI, the addon can still draw “Shot N” on gray placeholders if
 
 ```
 blender-storyboard-script/
-  storyboard_from_text/   # Addon package
-    __init__.py           # Addon entry
-    ui.py                 # Panel and operators
-    parser.py             # Text → shot descriptors
-    image_gen.py          # Placeholder + external AI image bridge
+  storyboard_from_text/      # Addon package (install this folder or zip it)
+    __init__.py              # Addon entry
+    ui.py                    # Panel and operators
+    parser.py                # Text → shot descriptors
+    image_gen.py             # Placeholder + Replicate + external SD bridge
     standalone_image_gen.py  # Run by external Python: SD + B&W post-process
-    layout.py             # Blender layout: planes, cameras, VSE
-  SPEC.md                 # Full specification
-  README.md               # This file
+    layout.py                # Blender layout: planes, cameras, VSE
+    run_install_ai_deps.py   # Install AI deps into Blender's Python (Scripting workspace)
+    INSTALL.txt              # Detailed install & troubleshooting
+    requirements-external.txt
+  SPEC.md                    # Full specification
+  README.md                  # This file
+  LICENSE                    # GPL-3.0-or-later
+  setup_ai_venv.bat / .sh    # Create venv for local Stable Diffusion
+  requirements-external.txt # Python deps for local SD
 ```
 
 ## Requirements
 
-- Blender 4.0+
-- For AI images: external Python with `torch`, `diffusers`, `transformers`, `accelerate`, `Pillow` (see above). Otherwise no dependencies (placeholders only).
+- **Blender 4.0+** (4.2 LTS or 5.x recommended).
+- For AI images: **Replicate API** (token only) or **local Python** with `torch`, `diffusers`, `transformers`, `accelerate`, `Pillow` (see [storyboard_from_text/INSTALL.txt](storyboard_from_text/INSTALL.txt) and [requirements-external.txt](requirements-external.txt)). Otherwise the addon uses gray placeholder panels.
+
+## Documentation
+
+- **[SPEC.md](SPEC.md)** — Full specification, workflow, technical notes, roadmap.
+- **[storyboard_from_text/INSTALL.txt](storyboard_from_text/INSTALL.txt)** — Install options (Replicate, local SD, venv), troubleshooting, Replicate errors, “Failed to load model”.
 
 ## Roadmap
 
-See [SPEC.md](SPEC.md). Done: AI B&W image generation (Phase 2). Upcoming: shot labels, more preferences.
+See [SPEC.md](SPEC.md). Phases 0–3 done (parser, layout, B&W generation, UI). Upcoming: shot labels, more preferences, export.
 
 ## License
 
-GPL-3.0-or-later
+[GPL-3.0-or-later](LICENSE)
