@@ -1,0 +1,9 @@
+# Dependencies for AI storyboard image generation (external Python env).
+# Install in a venv/conda, then set that Python path in Blender addon preferences.
+# Example: python -m venv .venv && .venv\Scripts\pip install -r requirements-external.txt
+
+torch>=2.0.0
+diffusers>=0.25.0
+transformers>=4.36.0
+accelerate>=0.25.0
+Pillow>=9.0.0

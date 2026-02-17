@@ -2,12 +2,15 @@
 """
 Generate B&W storyboard images from shot descriptions.
 
-Phase 1: Placeholder images (solid gray with "Shot N" text).
-Future: Local Stable Diffusion + post-processing.
+- If external Python path is set: run standalone_image_gen.py (Stable Diffusion + B&W post-process).
+- Else: placeholder images (gray with "Shot N" or plain gray PNG).
 """
 
+import json
 import os
-from typing import List
+import subprocess
+import tempfile
+from typing import List, Optional
 
 from .parser import ShotDescriptor
 
@@ -35,12 +38,19 @@ def _create_placeholder_image(path: str, shot: ShotDescriptor, width: int, heigh
         try:
             font = ImageFont.truetype("arial.ttf", 32)
         except OSError:
-            font = ImageFont.load_default()
+            try:
+                # Windows: try common font path
+                font = ImageFont.truetype("C:\\Windows\\Fonts\\arial.ttf", 32)
+            except OSError:
+                font = ImageFont.load_default()
 
-        # Approximate text size
-        bbox = draw.textbbox((0, 0), text, font=font)
-        tw = bbox[2] - bbox[0]
-        th = bbox[3] - bbox[1]
+        # Text size: Pillow 8+ has textbbox, older has textsize
+        if hasattr(draw, "textbbox"):
+            bbox = draw.textbbox((0, 0), text, font=font)
+            tw = bbox[2] - bbox[0]
+            th = bbox[3] - bbox[1]
+        else:
+            tw, th = draw.textsize(text, font=font)
         x = (width - tw) // 2
         y = (height - th) // 2
         draw.text((x, y), text, fill=(0, 0, 0), font=font)
@@ -49,8 +59,8 @@ def _create_placeholder_image(path: str, shot: ShotDescriptor, width: int, heigh
         img_gray = img.convert("L")
         img_gray.save(path, "PNG")
 
-    except ImportError:
-        # No Pillow: create a gray rectangle PNG (pure Python)
+    except Exception:
+        # No Pillow, old API, or any error: create a gray rectangle PNG (pure Python)
         _write_gray_png(path, width, height, 180)
 
 
@@ -77,6 +87,64 @@ def _write_gray_png(path: str, width: int, height: int, gray: int) -> None:
         f.write(png_chunk(b"IEND", b""))
 
 
+def run_external_ai_generation(
+    shots: List[ShotDescriptor],
+    output_dir: str,
+    python_exe: str,
+    script_path: str,
+    width: int = DEFAULT_WIDTH,
+    height: int = DEFAULT_HEIGHT,
+    model_id: str = "runwayml/stable-diffusion-v1-5",
+) -> List[str]:
+    """
+    Run the standalone AI image generator (Stable Diffusion + B&W post-process).
+    Returns list of image paths on success. Raises RuntimeError on failure.
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    payload = {
+        "output_dir": os.path.abspath(output_dir),
+        "shots": [
+            {"index": s.index, "label": s.label, "description": s.description}
+            for s in shots
+        ],
+        "width": width,
+        "height": height,
+        "model_id": model_id,
+    }
+    json_path = os.path.join(output_dir, "storyboard_gen_request.json")
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=0)
+
+    try:
+        result = subprocess.run(
+            [python_exe, script_path, json_path],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            cwd=os.path.dirname(script_path) or None,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("AI image generation timed out (10 min). Try fewer shots or use placeholder.")
+    except FileNotFoundError:
+        raise RuntimeError(
+            f"External Python not found: {python_exe}. Set the correct path in Edit → Preferences → Add-ons → Storyboard from Text."
+        )
+    except Exception as e:
+        raise RuntimeError(f"Failed to run image generator: {e}")
+
+    if result.returncode != 0:
+        err = (result.stderr or result.stdout or "").strip() or "Unknown error"
+        raise RuntimeError(f"AI image generation failed: {err}")
+
+    paths = []
+    for shot in shots:
+        path = os.path.join(output_dir, f"storyboard_shot_{shot.index:03d}.png")
+        if not os.path.isfile(path):
+            raise RuntimeError(f"Generator did not produce expected file: {path}")
+        paths.append(path)
+    return paths
+
+
 def generate_images(
     shots: List[ShotDescriptor],
     output_dir: str,
@@ -85,8 +153,7 @@ def generate_images(
 ) -> List[str]:
     """
     Generate one image per shot. Returns list of file paths.
-
-    Phase 1: Placeholder images only.
+    Uses placeholder images (no AI). Use run_external_ai_generation for AI.
     """
     os.makedirs(output_dir, exist_ok=True)
     paths: List[str] = []

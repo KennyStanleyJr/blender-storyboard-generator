@@ -5,7 +5,7 @@ A Blender addon that generates a storyboard from text descriptions. Type or past
 ## Features
 
 - **Text input:** One line or paragraph per shot; supports `---` separator and formats like `1. Description` or `SHOT 1: Description`
-- **Placeholder images (Phase 1):** Each shot gets a placeholder panel; future versions will use local B&W image generation
+- **Images:** AI-generated B&W storyboard images (Stable Diffusion + post-process) when you set up an external Python, or gray placeholder panels otherwise
 - **Layout:** One scene per shot with VSE strips (when using Storyboarding template), or a single-scene grid fallback
 - **Clean naming:** Scenes, cameras, and planes follow `Shot_01`, `Storyboard_Cam_01`, etc.
 
@@ -42,16 +42,49 @@ Or:
 4. Pan – Reveal empty cabin behind.
 ```
 
-## Optional: Pillow for Placeholders
+## AI image generation (B&W storyboard panels)
 
-The addon works without extra dependencies. For nicer placeholder images (gray with "Shot N" text), install Pillow in Blender's Python:
+You can run AI image generation **automatically from inside Blender**, or set up a separate Python and point the addon at it.
+
+### Option A — One-click inside Blender (recommended first)
+
+1. In Blender: **Edit → Preferences → Add-ons**
+2. Find **Storyboard from Text** and expand it (click the arrow).
+3. Under **AI storyboard images**, click **Install AI dependencies (into Blender's Python)**.
+4. Wait for the install to finish (several minutes; it installs PyTorch and diffusers).
+5. **Restart Blender**, then use **Generate** as usual. The first time you generate, the Stable Diffusion model (~4 GB) will download; after that you get B&W storyboard images.
+
+The addon sets the **Python for AI images** path for you. If the install fails (e.g. Blender’s Python is incompatible with PyTorch on your system), use Option B.
+
+### Option B — Run a setup script outside Blender (venv)
+
+If Option A fails or you prefer a separate Python:
+
+1. **Outside Blender**, in a terminal, go to the project folder and run:
+   - **Windows:** double‑click `setup_ai_venv.bat` or run it from Command Prompt.
+   - **Mac/Linux:** `chmod +x setup_ai_venv.sh && ./setup_ai_venv.sh`
+2. The script creates a `.venv` folder and installs dependencies, then **prints a path**.
+3. In Blender: **Edit → Preferences → Add-ons** → **Storyboard from Text** → set **Python for AI images** to that path (e.g. `C:\...\blender-storyboard-script\.venv\Scripts\python.exe`).
+4. Use **Generate** in Blender. The addon will call that Python to create the images (no need to run anything else yourself).
+
+### Summary
+
+| You do | Addon does |
+|--------|------------|
+| Option A: Click “Install AI dependencies” in prefs, restart Blender | Uses Blender’s Python to generate images when you click Generate |
+| Option B: Run `setup_ai_venv.bat` / `.sh` once, paste path in prefs | When you click Generate, runs that Python in the background and loads the images |
+
+If **Python for AI images** is empty or invalid, the addon uses **gray placeholder** panels instead.  
+**Requirements for AI:** ~4–6 GB VRAM (or CPU, slower). See `requirements-external.txt`.
+
+## Optional: Pillow for placeholders (no AI)
+
+When not using AI, the addon can still draw “Shot N” on gray placeholders if Pillow is available in Blender’s Python:
 
 ```bash
-# Find Blender's Python (example for Windows)
+# Example: Blender’s Python on Windows
 & "C:\Program Files\Blender Foundation\Blender 4.2\4.2\python\bin\python.exe" -m pip install Pillow
 ```
-
-(Adjust the path for your Blender version and OS.)
 
 ## Project Structure
 
@@ -61,7 +94,8 @@ blender-storyboard-script/
     __init__.py           # Addon entry
     ui.py                 # Panel and operators
     parser.py             # Text → shot descriptors
-    image_gen.py          # Placeholder (and future B&W) images
+    image_gen.py          # Placeholder + external AI image bridge
+    standalone_image_gen.py  # Run by external Python: SD + B&W post-process
     layout.py             # Blender layout: planes, cameras, VSE
   SPEC.md                 # Full specification
   README.md               # This file
@@ -70,15 +104,11 @@ blender-storyboard-script/
 ## Requirements
 
 - Blender 4.0+
-- No external dependencies required (Pillow optional for better placeholders)
+- For AI images: external Python with `torch`, `diffusers`, `transformers`, `accelerate`, `Pillow` (see above). Otherwise no dependencies (placeholders only).
 
 ## Roadmap
 
-See [SPEC.md](SPEC.md) for the full specification and phases. Upcoming:
-
-- Phase 2: Local B&W image generation (Stable Diffusion + post-processing)
-- Phase 4: Shot labels
-- Phase 7: Preferences, load/save description
+See [SPEC.md](SPEC.md). Done: AI B&W image generation (Phase 2). Upcoming: shot labels, more preferences.
 
 ## License
 

@@ -4,9 +4,9 @@
 bl_info = {
     "name": "Storyboard from Text",
     "author": "blender-storyboard-script",
-    "version": (0, 1, 0),
+    "version": (0, 2, 0),
     "blender": (4, 0, 0),
-    "location": "Sidebar > Storyboard",
+    "location": "3D Viewport header, or Window/Help menu, or press F3 and type 'Install AI'",
     "description": "Generate a storyboard from text descriptions. Creates B&W panels and cameras.",
     "warning": "",
     "doc_url": "",

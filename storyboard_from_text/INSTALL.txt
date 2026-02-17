@@ -1,0 +1,41 @@
+Storyboard from Text — Install AI dependencies
+===============================================
+
+IF YOU DON'T SEE "INSTALL AI DEPENDENCIES" ANYWHERE (use this method)
+----------------------------------------------------------------------
+You can install the AI dependencies by running a script. No button or menu needed.
+
+1. In Blender, switch to the "Scripting" workspace (tab at the top).
+2. In the Text Editor, click "Open" (or File → Open) and open this file:
+      run_install_ai_deps.py
+   It lives inside the storyboard_from_text addon folder. If you installed from zip,
+   that folder is inside your Blender addons directory (e.g. C:\Users\<you>\AppData\Roaming\Blender Foundation\Blender\5.0\scripts\addons\storyboard_from_text\).
+   Or: create a New text buffer and paste in the contents of run_install_ai_deps.py from the addon folder.
+3. Click "Run Script" (or press Alt+P).
+4. Look at the top of the Blender window (Info bar / report area) or the System Console for "SUCCESS" or "ERROR" messages.
+5. If it says SUCCESS: restart Blender, then use "Generate" in the storyboard panel. The first time you generate, the AI model will download (~4 GB).
+
+If the script says "addon is not enabled": enable "Storyboard from Text" in Edit → Preferences → Add-ons, then run the script again.
+
+
+ZIP WHEN REINSTALLING THE ADDON
+-------------------------------
+Zip the FOLDER "storyboard_from_text" (the zip must contain that folder, not just the files inside it).
+Correct: storyboard_from_text.zip → storyboard_from_text/__init__.py, ui.py, ...
+Wrong:   storyboard_from_text.zip → __init__.py, ui.py, ...
+
+
+WHERE THE BUTTON MIGHT APPEAR (if the addon UI loads)
+----------------------------------------------------
+• 3D Viewport header bar (top of 3D View): "Storyboard from Text" menu.
+• Press F3 and type: Install AI dependencies.
+• Window or Help (top menu bar) → Storyboard from Text.
+• Edit → Preferences → Add-ons → expand "Storyboard from Text" (click the triangle).
+• 3D View sidebar (N) → Item or View tab → scroll to "Storyboard from Text".
+
+
+IF THE ADDON SEEMS BROKEN
+-------------------------
+Run Blender from a terminal/command prompt to see errors:
+   "C:\Program Files\Blender Foundation\Blender 5.0\blender.exe"
+Any Python error when enabling the addon will appear there. That can explain why the UI never shows.

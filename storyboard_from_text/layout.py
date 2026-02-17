@@ -6,6 +6,7 @@ Uses Blender's built-in storyboard workflow when possible (VSE + one scene per s
 with fallback to single-scene grid.
 """
 
+import os
 import bpy
 from typing import List, Optional
 
@@ -44,8 +45,10 @@ def _make_material_with_image(image_path: str, mat_name: str) -> bpy.types.Mater
     princ.location = (0, 0)
     tex = nodes.new("ShaderNodeTexImage")
     tex.location = (-300, 0)
+    # Normalize path so Blender can load reliably (e.g. on Windows)
+    path_abs = os.path.abspath(os.path.normpath(image_path))
     try:
-        img = bpy.data.images.load(image_path, check_existing=True)
+        img = bpy.data.images.load(path_abs, check_existing=True)
     except RuntimeError:
         img = bpy.data.images.new("placeholder", 1, 1)
     tex.image = img
