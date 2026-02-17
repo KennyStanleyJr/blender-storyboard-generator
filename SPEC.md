@@ -299,7 +299,7 @@ Rendering or “preview” (image sequence or video) can be a later phase.
 ## 9. File and Project Structure
 
 ```
-blender-storyboard-script/
+blender-storyboard-generator/
   SPEC.md                 # This specification (living document)
   README.md               # Project overview, install, usage, AI options
   LICENSE                 # GPL-3.0-or-later

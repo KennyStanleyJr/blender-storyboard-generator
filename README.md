@@ -77,7 +77,7 @@ If Option A fails or you prefer a separate Python:
    - **Windows:** double‑click `setup_ai_venv.bat` or run it from Command Prompt.
    - **Mac/Linux:** `chmod +x setup_ai_venv.sh && ./setup_ai_venv.sh`
 2. The script creates a `.venv` folder and installs dependencies, then **prints a path**.
-3. In Blender: **Edit → Preferences → Add-ons** → **Storyboard from Text** → set **Python for AI images** to that path (e.g. `C:\...\blender-storyboard-script\.venv\Scripts\python.exe`).
+3. In Blender: **Edit → Preferences → Add-ons** → **Storyboard from Text** → set **Python for AI images** to that path (e.g. `C:\...\blender-storyboard-generator\.venv\Scripts\python.exe`).
 4. Use **Generate** in Blender. The addon will call that Python to create the images (no need to run anything else yourself).
 
 ### Summary
@@ -104,7 +104,7 @@ When not using AI, the addon can still draw “Shot N” on gray placeholders if
 ## Project Structure
 
 ```
-blender-storyboard-script/
+blender-storyboard-generator/
   storyboard_from_text/      # Addon package (install this folder or zip it)
     __init__.py              # Addon entry
     ui.py                    # Panel and operators

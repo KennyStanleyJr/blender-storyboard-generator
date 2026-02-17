@@ -3,7 +3,7 @@
 
 bl_info = {
     "name": "Storyboard from Text",
-    "author": "blender-storyboard-script",
+    "author": "blender-storyboard-generator",
     "version": (0, 2, 0),
     "blender": (4, 0, 0),
     "location": "3D Viewport header, or Window/Help menu, or press F3 and type 'Install AI'",
