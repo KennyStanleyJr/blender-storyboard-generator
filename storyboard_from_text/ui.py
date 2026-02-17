@@ -7,7 +7,7 @@ import tempfile
 import threading
 import bpy
 from bpy.types import AddonPreferences, Menu, Panel, Operator, PropertyGroup
-from bpy.props import BoolProperty, EnumProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 
 
 ADDON_ID = "storyboard_from_text"
@@ -69,6 +69,22 @@ IMAGE_SOURCE_PLACEHOLDER = "PLACEHOLDER"
 IMAGE_SOURCE_LOCAL_SD = "LOCAL_SD"
 IMAGE_SOURCE_REPLICATE = "REPLICATE"
 
+# Replicate model preset -> owner/name for API
+REPLICATE_MODEL_PRESETS = {
+    "playground_v25": "jyoung105/playground-v2.5",
+    "sdxl": "stability-ai/sdxl",
+    "flux_schnell": "black-forest-labs/flux-schnell",
+    "custom": None,  # use prefs.replicate_model
+}
+
+
+def _get_replicate_model_string(prefs) -> str:
+    """Resolve Replicate model owner/name from preset or custom field."""
+    preset = getattr(prefs, "replicate_model_preset", None) or "playground_v25"
+    if preset == "custom":
+        return (prefs.replicate_model or "black-forest-labs/flux-schnell").strip()
+    return (REPLICATE_MODEL_PRESETS.get(preset) or "jyoung105/playground-v2.5").strip()
+
 
 class StoryboardAddonPreferences(AddonPreferences):
     bl_idname = ADDON_ID
@@ -90,9 +106,20 @@ class StoryboardAddonPreferences(AddonPreferences):
         maxlen=512,
         subtype="PASSWORD",
     )
-    replicate_model: StringProperty(
+    replicate_model_preset: EnumProperty(
         name="Replicate model",
-        description="Model: owner/name e.g. black-forest-labs/flux-schnell (fast, cheap) or stability-ai/sdxl",
+        description="Playground v2.5 recommended for best quality. SDXL/Flux cheaper; Custom for other models.",
+        items=(
+            ("playground_v25", "Playground v2.5 (recommended)", "Best quality, aesthetic detail ~$0.015/image."),
+            ("sdxl", "SDXL", "Older model ~$0.004/image."),
+            ("flux_schnell", "Flux Schnell (cheapest)", "~$0.003/image. Faster, lower quality."),
+            ("custom", "Custom…", "Enter owner/name in the field below."),
+        ),
+        default="playground_v25",
+    )
+    replicate_model: StringProperty(
+        name="Custom model",
+        description="Only used when Replicate model is Custom. Format: owner/name e.g. black-forest-labs/flux-schnell",
         default="black-forest-labs/flux-schnell",
         maxlen=128,
     )
@@ -109,6 +136,24 @@ class StoryboardAddonPreferences(AddonPreferences):
         default="runwayml/stable-diffusion-v1-5",
         maxlen=256,
     )
+    consistency_method: EnumProperty(
+        name="Consistency method",
+        description="Prompt only = best image quality. Img2img chain = more style consistency but can degrade quality.",
+        items=(
+            ("prompt", "Prompt only (recommended)", "Each image generated independently with shared story context. Best quality."),
+            ("img2img_chain", "Img2img chain", "Each panel uses the previous as base. Can cause quality drift; try only if you need strict style lock."),
+        ),
+        default="prompt",
+    )
+    img2img_strength: FloatProperty(
+        name="Img2img strength",
+        description="How much each panel changes from the previous. Lower (0.4–0.5) = more consistent; higher (0.6+) = more change but can drift into chaos.",
+        default=0.45,
+        min=0.35,
+        max=0.85,
+        step=0.05,
+        precision=2,
+    )
 
     def draw(self, context):
         layout = self.layout
@@ -117,9 +162,17 @@ class StoryboardAddonPreferences(AddonPreferences):
         layout.prop(self, "image_source")
         if self.image_source == IMAGE_SOURCE_REPLICATE:
             layout.prop(self, "replicate_api_token")
-            layout.prop(self, "replicate_model")
+            layout.prop(self, "replicate_model_preset", text="Cloud model")
+            if self.replicate_model_preset == "custom":
+                layout.prop(self, "replicate_model", text="Owner/name")
+            layout.prop(self, "consistency_method")
+            if self.consistency_method == "img2img_chain":
+                layout.prop(self, "img2img_strength")
             layout.label(text="Token from replicate.com/account/api-tokens. Billing per image.", icon="INFO")
         elif self.image_source == IMAGE_SOURCE_LOCAL_SD:
+            layout.prop(self, "consistency_method")
+            if self.consistency_method == "img2img_chain":
+                layout.prop(self, "img2img_strength")
             op = layout.operator("storyboard.install_ai_deps", text="Install AI dependencies (into Blender's Python)")
             if _get_blender_python_path():
                 layout.label(text="Runs once; first Generate downloads ~4 GB model.", icon="INFO")
@@ -141,10 +194,14 @@ def _run_image_generation_thread(
     python_path: str,
     script_path: str,
     model_id: str,
+    consistency_method: str,
+    img2img_strength: float,
     use_vse: bool,
+    append_shots: bool,
     result_holder: list,
 ) -> None:
-    """Run image generation in a thread. Appends (True, (image_paths, output_dir, shots, use_vse)) or (False, error_str)."""
+    """Run image generation in a thread. Called only after full text is parsed; all images
+    are generated using the same story context for consistency. Appends (True, (image_paths, output_dir, shots, use_vse, append_shots)) or (False, error_str)."""
     try:
         from .image_gen import generate_images, run_external_ai_generation, run_replicate_api
         if image_source == IMAGE_SOURCE_REPLICATE and (replicate_token or "").strip():
@@ -153,6 +210,8 @@ def _run_image_generation_thread(
                 api_token=replicate_token,
                 model=replicate_model or "black-forest-labs/flux-schnell",
                 full_text=full_text,
+                consistency_method=consistency_method or "prompt",
+                img2img_strength=img2img_strength,
             )
         elif image_source == IMAGE_SOURCE_LOCAL_SD and python_path and os.path.isfile(python_path) and os.path.isfile(script_path):
             image_paths = run_external_ai_generation(
@@ -161,10 +220,12 @@ def _run_image_generation_thread(
                 script_path=script_path,
                 full_text=full_text,
                 model_id=model_id or "runwayml/stable-diffusion-v1-5",
+                consistency_method=consistency_method or "prompt",
+                img2img_strength=img2img_strength,
             )
         else:
             image_paths = generate_images(shots, output_dir)
-        result_holder.append((True, (image_paths, output_dir, shots, use_vse)))
+        result_holder.append((True, (image_paths, output_dir, shots, use_vse, append_shots)))
     except Exception as e:
         result_holder.append((False, str(e)))
 
@@ -251,15 +312,26 @@ class STORYBOARD_OT_install_ai_deps(Operator):
 class StoryboardProps(PropertyGroup):
     """Addon properties stored in scene or window manager."""
 
+    story_context: StringProperty(
+        name="Story context (every panel)",
+        description="Optional. This text is added to every image prompt (style, setting, characters). Only this field is used as context—not the shot list.",
+        default="",
+        maxlen=2048,
+    )
     scene_description: StringProperty(
-        name="Scene descriptions",
-        description="One line or paragraph per shot; use --- to separate. Whole text is used as context for consistent characters and environments",
+        name="Shot list",
+        description="One line per shot; use --- to separate. Used only for parsing shots, not as context.",
         default="Wide shot of a forest clearing.\nCharacter walks into frame from the left.\nClose-up of character's face, worried expression.\nCamera pans to show the empty cabin behind them.",
         maxlen=65536,
     )
     use_vse: BoolProperty(
         name="Use VSE Timeline",
         description="Create one scene per shot and add to Video Sequence Editor (when available)",
+        default=True,
+    )
+    append_shots: BoolProperty(
+        name="Append to existing",
+        description="Add new shots/images to the storyboard instead of replacing existing content",
         default=True,
     )
 
@@ -277,12 +349,15 @@ class STORYBOARD_OT_generate(Operator):
         from .parser import parse_scene_description
 
         props = context.window_manager.storyboard_props
-        text = props.scene_description.strip()
-        if not text:
-            self.report({"WARNING"}, "Enter scene descriptions (one per line or separated by ---).")
+        shot_text = props.scene_description.strip()
+        if not shot_text:
+            self.report({"WARNING"}, "Enter shot list (one per line or separated by ---).")
             return {"CANCELLED"}
+        # Context for every image = only the Story context field. Shot list is for parsing only.
+        full_text = (props.story_context or "").strip()
 
-        shots = parse_scene_description(text)
+        # Parse shots from the shot list only (file or manual entry).
+        shots = parse_scene_description(shot_text)
         if not shots:
             self.report({"WARNING"}, "No shots found. Use one line per shot or separate with ---")
             return {"CANCELLED"}
@@ -291,25 +366,28 @@ class STORYBOARD_OT_generate(Operator):
         prefs = context.preferences.addons[ADDON_ID].preferences
         image_source = (prefs.image_source or IMAGE_SOURCE_PLACEHOLDER)
         replicate_token = (prefs.replicate_api_token or "").strip()
-        replicate_model = (prefs.replicate_model or "black-forest-labs/flux-schnell").strip()
+        replicate_model = _get_replicate_model_string(prefs)
         python_path = (prefs.external_python_path or "").strip()
         script_path = os.path.join(os.path.dirname(__file__), "standalone_image_gen.py")
         model_id = (prefs.ai_model_id or "runwayml/stable-diffusion-v1-5").strip()
+        consistency_method = (prefs.consistency_method or "prompt").strip()
+        img2img_strength = getattr(prefs, "img2img_strength", 0.45)
 
         self._result_holder = []
         thread = threading.Thread(
             target=_run_image_generation_thread,
             args=(
-                shots, output_dir, text,
+                shots, output_dir, full_text,
                 image_source, replicate_token, replicate_model,
                 python_path, script_path, model_id,
-                props.use_vse, self._result_holder,
+                consistency_method, img2img_strength,
+                props.use_vse, props.append_shots, self._result_holder,
             ),
         )
         thread.daemon = True
         thread.start()
         wm = context.window_manager
-        wm.storyboard_progress = "Generating storyboard images..."
+        wm.storyboard_progress = f"Parsed {len(shots)} shots. Generating images..."
         try:
             wm.progress_begin(0, 0)
         except Exception:
@@ -335,9 +413,9 @@ class STORYBOARD_OT_generate(Operator):
         if not success:
             self.report({"ERROR"}, payload)
             return {"CANCELLED"}
-        image_paths, output_dir, shots, use_vse = payload
+        image_paths, output_dir, shots, use_vse, append_shots = payload
         try:
-            msg = build_storyboard(shots, image_paths, use_vse=use_vse)
+            msg = build_storyboard(shots, image_paths, use_vse=use_vse, append=append_shots)
             self.report({"INFO"}, msg)
         except Exception as e:
             self.report({"ERROR"}, str(e))
@@ -404,15 +482,31 @@ def _draw_storyboard_panel(layout, context):
         row = box.row(align=True)
         row.label(text="", icon="TIME")
         row.label(text=progress)
-    layout.label(text="Scene descriptions (one per line or ---)")
+    layout.label(text="Story context (used on every panel, optional):")
+    layout.prop(props, "story_context", text="")
+    layout.label(text="Shot list (one per line or ---):")
     layout.prop(props, "scene_description", text="")
     layout.operator("storyboard.load_text_file", text="Load from file", icon="FILEBROWSER")
     layout.separator()
     layout.prop(props, "use_vse")
+    layout.prop(props, "append_shots")
     layout.separator()
     box = layout.box()
     box.label(text="AI images (optional)", icon="IMAGE_DATA")
-    box.operator("storyboard.install_ai_deps", text="Install AI dependencies", icon="IMPORT")
+    addon = context.preferences.addons.get(ADDON_ID)
+    if addon:
+        prefs = addon.preferences
+        box.prop(prefs, "image_source", text="Source")
+        if prefs.image_source == IMAGE_SOURCE_REPLICATE:
+            box.prop(prefs, "replicate_model_preset", text="Cloud model")
+            if prefs.replicate_model_preset == "custom":
+                box.prop(prefs, "replicate_model", text="Owner/name")
+            box.label(text="Token: Edit → Preferences → Add-ons", icon="PREFERENCES")
+        else:
+            box.operator("storyboard.install_ai_deps", text="Install AI dependencies", icon="IMPORT")
+            box.label(text="Model & Python: Edit → Preferences → Add-ons", icon="PREFERENCES")
+    else:
+        box.operator("storyboard.install_ai_deps", text="Install AI dependencies", icon="IMPORT")
     layout.separator()
     row = layout.row(align=True)
     row.operator("storyboard.generate", text="Generate", icon="SEQ_STRIP_DUPLICATE")

@@ -187,11 +187,18 @@ Image generation is **free and runs locally** on the user’s machine. No API ke
 - `Pillow` (for post-processing and I/O)
 - First run can download the chosen model from Hugging Face (one-time, free).
 
-**5. Summary**
+**6. Consistency across panels**
+
+- **Prompt only (recommended for quality):** Shared story context and style suffix in every prompt; same seed (local). Each image is generated independently. Best image quality; style can vary slightly between panels.
+- **Img2img chain (optional):** First panel is text-to-image; each following panel uses the previous as the starting image. Can lock style but often degrades quality (bad first image propagates and gets worse). Use only if you need strict style lock and accept the trade-off.
+  - **Local SD:** `StableDiffusionImg2ImgPipeline`.
+  - **Replicate (cloud):** Shot 1 = chosen model; shots 2+ = `stability-ai/stable-diffusion-img2img` with previous image.
+
+**7. Summary**
 
 | Step              | Where        | Purpose                                      |
 |-------------------|-------------|----------------------------------------------|
-| Text → RGB image  | External Py | Stable Diffusion (or small-SD), B&W prompt   |
+| Text → RGB image  | External Py | Stable Diffusion (txt2img or img2img chain), B&W prompt   |
 | RGB → B&W simple  | External Py | Grayscale + threshold / few levels (PIL)     |
 | Paths → Blender   | Addon       | Load images as textures on panel planes      |
 

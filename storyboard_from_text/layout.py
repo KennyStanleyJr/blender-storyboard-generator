@@ -9,6 +9,7 @@ with fallback to single-scene grid.
 import bmesh
 import os
 import bpy
+from dataclasses import replace
 from typing import List, Optional
 
 from .parser import ShotDescriptor
@@ -90,6 +91,71 @@ def _ensure_storyboard_collection() -> bpy.types.Collection:
     return coll
 
 
+def _parse_shot_index_from_name(name: str, prefix: str) -> Optional[int]:
+    """Extract numeric shot index from a name like 'Shot_003' or 'Storyboard_Image_003.001'. Returns None if not parseable."""
+    try:
+        if name.startswith(prefix):
+            suffix = name[len(prefix):].split(".")[0].strip()
+            if suffix.isdigit():
+                return int(suffix)
+    except (ValueError, IndexError):
+        pass
+    return None
+
+
+def _unique_data_name(collection, base_name: str) -> str:
+    """Return base_name or base_name.001, .002, ... so it does not exist in collection (bpy.data.scenes, .cameras, .materials, .meshes)."""
+    name = base_name
+    if name not in collection:
+        return name
+    i = 1
+    while f"{base_name}.{i:03d}" in collection:
+        i += 1
+    return f"{base_name}.{i:03d}"
+
+
+def _get_max_existing_shot_index() -> int:
+    """Return the highest shot index among existing storyboard content (Shot_ scenes or Storyboard collection)."""
+    max_idx = -1
+    # Check Shot_XXX scenes (include any Shot_ scene so we don't overwrite)
+    for s in bpy.data.scenes:
+        if s.name.startswith("Shot_"):
+            idx = _parse_shot_index_from_name(s.name, "Shot_")
+            if idx is not None:
+                max_idx = max(max_idx, idx)
+    # Check Storyboard collection (grid layout)
+    coll_name = "Storyboard"
+    if coll_name in bpy.data.collections:
+        coll = bpy.data.collections[coll_name]
+        for obj in coll.objects:
+            for prefix in ("Storyboard_Image_", "Storyboard_Cam_"):
+                idx = _parse_shot_index_from_name(obj.name, prefix)
+                if idx is not None:
+                    max_idx = max(max_idx, idx)
+                    break
+    return max_idx
+
+
+def _get_vse_last_frame_end(edit_scene: bpy.types.Scene, strip_length: int = 48) -> int:
+    """Return the frame after the last strip in the VSE, or 1 if empty."""
+    seq = getattr(edit_scene, "sequence_editor", None)
+    if not seq:
+        return 1
+    strips = seq.strips if hasattr(seq, "strips") else getattr(seq, "sequences", None)
+    if not strips:
+        return 1
+    end = 1
+    try:
+        for s in strips:
+            start = getattr(s, "frame_start", None) or getattr(s, "frame_final_start", None) or 1
+            duration = getattr(s, "frame_final_duration", None) or getattr(s, "frame_duration", None) or strip_length
+            if isinstance(start, (int, float)) and isinstance(duration, (int, float)):
+                end = max(end, int(start) + int(duration))
+    except (TypeError, AttributeError):
+        pass
+    return end
+
+
 def _clear_storyboard():
     """Remove existing storyboard scenes and collection contents."""
     # Remove shot scenes we created (custom property may not exist in older Blender)
@@ -121,9 +187,11 @@ def _create_shot_scene(
     shot: ShotDescriptor,
     image_path: str,
     base_scene: bpy.types.Scene,
+    use_unique_names: bool = False,
 ) -> bpy.types.Scene:
-    """Create one scene for a shot: plane with image, camera."""
-    scene_name = f"Shot_{shot.index:03d}"
+    """Create one scene for a shot: plane with image, camera. use_unique_names=True avoids duplicate datablock names when appending."""
+    base_scene_name = f"Shot_{shot.index:03d}"
+    scene_name = _unique_data_name(bpy.data.scenes, base_scene_name) if use_unique_names else base_scene_name
     scene = bpy.data.scenes.new(scene_name)
     scene["storyboard_generated"] = True
 
@@ -136,12 +204,16 @@ def _create_shot_scene(
     scene.collection.objects.link(plane)
     plane.location = (0, 0, 0)
 
-    mat = _make_material_with_image(image_path, f"Storyboard_Mat_{shot.index:03d}")
+    mat_base = f"Storyboard_Mat_{shot.index:03d}"
+    mat_name = _unique_data_name(bpy.data.materials, mat_base) if use_unique_names else mat_base
+    mat = _make_material_with_image(image_path, mat_name)
     plane.data.materials.append(mat)
 
     # Add camera
-    cam_data = bpy.data.cameras.new(f"Storyboard_Cam_{shot.index:03d}")
-    cam_obj = bpy.data.objects.new(f"Storyboard_Cam_{shot.index:03d}", cam_data)
+    cam_base = f"Storyboard_Cam_{shot.index:03d}"
+    cam_name = _unique_data_name(bpy.data.cameras, cam_base) if use_unique_names else cam_base
+    cam_data = bpy.data.cameras.new(cam_name)
+    cam_obj = bpy.data.objects.new(cam_name, cam_data)
     scene.collection.objects.link(cam_obj)
     cam_obj.location = (0, 0, CAMERA_DISTANCE)
     cam_obj.rotation_euler = (0, 0, 0)
@@ -150,14 +222,21 @@ def _create_shot_scene(
     return scene
 
 
-def _add_vse_strips(edit_scene: bpy.types.Scene, shot_scenes: List[bpy.types.Scene], strip_length: int = 48):
-    """Add Scene strips to the VSE in order."""
+def _add_vse_strips(
+    edit_scene: bpy.types.Scene,
+    shot_scenes: List[bpy.types.Scene],
+    strip_length: int = 48,
+    frame_start: Optional[int] = None,
+):
+    """Add Scene strips to the VSE in order. If frame_start is None, use 1 (or after last strip when appending)."""
     if not edit_scene.sequence_editor:
         edit_scene.sequence_editor_create()
     seq = edit_scene.sequence_editor
     strips = seq.strips if hasattr(seq, "strips") else seq.sequences  # Blender 4.x uses strips
     channel = 1
-    start_frame = 1
+    if frame_start is None:
+        frame_start = _get_vse_last_frame_end(edit_scene, strip_length)
+    start_frame = frame_start
     for scene in shot_scenes:
         strip = strips.new_scene(
             name=scene.name,
@@ -173,19 +252,23 @@ def _create_grid_layout(
     shots: List[ShotDescriptor],
     image_paths: List[str],
     scene: bpy.types.Scene,
+    index_offset: int = 0,
+    use_unique_names: bool = False,
 ) -> None:
-    """Fallback: single scene with grid of planes and cameras."""
+    """Fallback: single scene with grid of planes and cameras. index_offset > 0 when appending."""
     coll = _ensure_storyboard_collection()
     if coll.name not in [c.name for c in scene.collection.children]:
         scene.collection.children.link(coll)
 
     n = len(shots)
-    cols = max(1, int(n ** 0.5))
-    rows = (n + cols - 1) // cols
+    total = index_offset + n
+    cols = max(1, int(total ** 0.5))
+    rows = (total + cols - 1) // cols
 
     for i, (shot, path) in enumerate(zip(shots, image_paths)):
-        row = i // cols
-        col = i % cols
+        grid_idx = index_offset + i
+        row = grid_idx // cols
+        col = grid_idx % cols
         ox = col * GRID_SPACING
         oy = row * GRID_SPACING
 
@@ -194,11 +277,15 @@ def _create_grid_layout(
         coll.objects.link(plane)
         plane.location = (ox, oy, 0)
 
-        mat = _make_material_with_image(path, f"Storyboard_Mat_{shot.index:03d}")
+        mat_base = f"Storyboard_Mat_{shot.index:03d}"
+        mat_name = _unique_data_name(bpy.data.materials, mat_base) if use_unique_names else mat_base
+        mat = _make_material_with_image(path, mat_name)
         plane.data.materials.append(mat)
 
-        cam_data = bpy.data.cameras.new(f"Storyboard_Cam_{shot.index:03d}")
-        cam_obj = bpy.data.objects.new(f"Storyboard_Cam_{shot.index:03d}", cam_data)
+        cam_base = f"Storyboard_Cam_{shot.index:03d}"
+        cam_name = _unique_data_name(bpy.data.cameras, cam_base) if use_unique_names else cam_base
+        cam_data = bpy.data.cameras.new(cam_name)
+        cam_obj = bpy.data.objects.new(cam_name, cam_data)
         coll.objects.link(cam_obj)
         cam_obj.location = (ox, oy, CAMERA_DISTANCE)
 
@@ -208,13 +295,15 @@ def _create_vse_layout(
     image_paths: List[str],
     base_scene: bpy.types.Scene,
     edit_scene: bpy.types.Scene,
+    frame_start: Optional[int] = None,
+    use_unique_names: bool = False,
 ) -> None:
-    """Create one scene per shot and add Scene strips to VSE."""
+    """Create one scene per shot and add Scene strips to VSE. frame_start=1 for replace, None for append."""
     shot_scenes: List[bpy.types.Scene] = []
     for shot, path in zip(shots, image_paths):
-        sc = _create_shot_scene(shot, path, base_scene)
+        sc = _create_shot_scene(shot, path, base_scene, use_unique_names=use_unique_names)
         shot_scenes.append(sc)
-    _add_vse_strips(edit_scene, shot_scenes)
+    _add_vse_strips(edit_scene, shot_scenes, frame_start=frame_start)
     # Switch to edit scene so user sees the VSE
     bpy.context.window.scene = edit_scene
 
@@ -223,6 +312,7 @@ def build_storyboard(
     shots: List[ShotDescriptor],
     image_paths: List[str],
     use_vse: bool = True,
+    append: bool = False,
 ) -> str:
     """
     Build the storyboard in Blender.
@@ -230,12 +320,20 @@ def build_storyboard(
     If use_vse and Edit scene with VSE exists: one scene per shot + VSE strips.
     Else: single-scene grid layout.
 
+    If append=True, adds new shots/images to existing ones instead of replacing.
     Returns a status message.
     """
-    _clear_storyboard()
+    if not append:
+        _clear_storyboard()
 
     if not shots or not image_paths:
         return "No shots to create."
+
+    # When appending, renumber shots to continue after existing content
+    index_offset = 0
+    if append:
+        index_offset = _get_max_existing_shot_index() + 1
+        shots = [replace(s, index=index_offset + i) for i, s in enumerate(shots)]
 
     base_scene = bpy.context.scene
     edit_scene = _find_edit_scene_with_vse()
@@ -243,12 +341,15 @@ def build_storyboard(
         base_scene.sequence_editor_create()
         edit_scene = base_scene
 
+    frame_start = None if append else 1
     if edit_scene and use_vse:
-        _create_vse_layout(shots, image_paths, base_scene, edit_scene)
-        return f"Created {len(shots)} shot scenes and VSE strips. View in Sequencer."
+        _create_vse_layout(shots, image_paths, base_scene, edit_scene, frame_start=frame_start, use_unique_names=append)
+        action = "Appended" if append else "Created"
+        return f"{action} {len(shots)} shot scenes and VSE strips. View in Sequencer."
     else:
-        _create_grid_layout(shots, image_paths, base_scene)
-        return f"Created grid layout with {len(shots)} panels. (Tip: Use File → New → Storyboarding for VSE timeline.)"
+        _create_grid_layout(shots, image_paths, base_scene, index_offset=index_offset, use_unique_names=append)
+        action = "Appended" if append else "Created"
+        return f"{action} grid layout with {len(shots)} panels. (Tip: Use File → New → Storyboarding for VSE timeline.)"
 
 
 def clear_storyboard() -> str:
