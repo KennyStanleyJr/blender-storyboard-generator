@@ -5,7 +5,7 @@ A Blender addon that generates a storyboard from text descriptions. Type or past
 ## Features
 
 - **Text input:** One line or paragraph per shot; supports `---` separator and formats like `1. Description` or `SHOT 1: Description`
-- **Images:** AI-generated B&W storyboard images (Stable Diffusion + post-process) when you set up an external Python, or gray placeholder panels otherwise
+- **Images:** AI-generated B&W storyboard images via **Replicate API** (cloud, recommended), **local Stable Diffusion**, or gray placeholder panels
 - **Layout:** One scene per shot with VSE strips (when using Storyboarding template), or a single-scene grid fallback
 - **Clean naming:** Scenes, cameras, and planes follow `Shot_01`, `Storyboard_Cam_01`, etc.
 
@@ -44,9 +44,18 @@ Or:
 
 ## AI image generation (B&W storyboard panels)
 
-You can run AI image generation **automatically from inside Blender**, or set up a separate Python and point the addon at it.
+Three options: **Replicate API** (cloud, no install), **local Stable Diffusion** (one-click or venv), or **placeholder** (gray panels).
 
-### Option A — One-click inside Blender (recommended first)
+### Option 0 — Replicate API (cloud, recommended)
+
+No local GPU or large downloads. Pay per image (typically a few cents per shot with Flux Schnell).
+
+1. Get an API token at **https://replicate.com/account/api-tokens**
+2. In Blender: **Edit → Preferences → Add-ons** → **Storyboard from Text** → set **Image source** to **Replicate API (cloud)**
+3. Paste your token into **Replicate API token**. Leave **Replicate model** as `black-forest-labs/flux-schnell` (or use `stability-ai/sdxl` for more detail).
+4. Click **Generate** as usual. Images are created in the cloud and converted to B&W storyboard style.
+
+### Option A — Local Stable Diffusion (one-click inside Blender)
 
 1. In Blender: **Edit → Preferences → Add-ons**
 2. Find **Storyboard from Text** and expand it (click the arrow).
@@ -69,13 +78,15 @@ If Option A fails or you prefer a separate Python:
 
 ### Summary
 
-| You do | Addon does |
-|--------|------------|
-| Option A: Click “Install AI dependencies” in prefs, restart Blender | Uses Blender’s Python to generate images when you click Generate |
-| Option B: Run `setup_ai_venv.bat` / `.sh` once, paste path in prefs | When you click Generate, runs that Python in the background and loads the images |
+| Option | You do | Addon does |
+|--------|--------|------------|
+| **Replicate API** | Set Image source to Replicate, add API token in prefs | Cloud API per shot, then B&W post-process |
+| Option A (local) | Click “Install AI dependencies” in prefs, restart Blender | Uses Blender’s Python to generate images when you click Generate |
+| Option B (venv) | Run `setup_ai_venv.bat` / `.sh` once, paste path in prefs | When you click Generate, runs that Python in the background and loads the images |
+| Placeholder | Leave Replicate token empty and don't set Python path | Gray "Shot N" panels only |
 
-If **Python for AI images** is empty or invalid, the addon uses **gray placeholder** panels instead.  
-**Requirements for AI:** ~4–6 GB VRAM (or CPU, slower). See `requirements-external.txt`.
+**Replicate API** needs only a token (no local install). If **Image source** is Local SD but **Python for AI images** is empty or invalid, the addon uses **gray placeholder** panels.  
+**Local SD requirements:** ~4–6 GB VRAM (or CPU, slower). See `requirements-external.txt`.
 
 ## Optional: Pillow for placeholders (no AI)
 

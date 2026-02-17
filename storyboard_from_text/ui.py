@@ -4,9 +4,10 @@
 import os
 import sys
 import tempfile
+import threading
 import bpy
 from bpy.types import AddonPreferences, Menu, Panel, Operator, PropertyGroup
-from bpy.props import StringProperty, BoolProperty
+from bpy.props import BoolProperty, EnumProperty, StringProperty
 
 
 ADDON_ID = "storyboard_from_text"
@@ -63,12 +64,41 @@ class STORYBOARD_MT_main(Menu):
         layout.label(text="Python path & model: Edit → Preferences → Add-ons", icon="INFO")
 
 
+# Image source choices for storyboard generation
+IMAGE_SOURCE_PLACEHOLDER = "PLACEHOLDER"
+IMAGE_SOURCE_LOCAL_SD = "LOCAL_SD"
+IMAGE_SOURCE_REPLICATE = "REPLICATE"
+
+
 class StoryboardAddonPreferences(AddonPreferences):
     bl_idname = ADDON_ID
 
+    image_source: EnumProperty(
+        name="Image source",
+        description="How to generate storyboard images",
+        items=(
+            (IMAGE_SOURCE_REPLICATE, "Replicate API (cloud)", "Use Replicate API (Flux/SDXL). Good quality, pay per image. No local GPU needed."),
+            (IMAGE_SOURCE_LOCAL_SD, "Local Stable Diffusion", "Run Stable Diffusion locally via external Python (free, needs GPU/CPU)."),
+            (IMAGE_SOURCE_PLACEHOLDER, "Placeholder only", "Gray placeholder images (no AI)."),
+        ),
+        default=IMAGE_SOURCE_REPLICATE,
+    )
+    replicate_api_token: StringProperty(
+        name="Replicate API token",
+        description="Get a token at replicate.com/account/api-tokens (required when using Replicate API)",
+        default="",
+        maxlen=512,
+        subtype="PASSWORD",
+    )
+    replicate_model: StringProperty(
+        name="Replicate model",
+        description="Model: owner/name e.g. black-forest-labs/flux-schnell (fast, cheap) or stability-ai/sdxl",
+        default="black-forest-labs/flux-schnell",
+        maxlen=128,
+    )
     external_python_path: StringProperty(
         name="Python for AI images",
-        description="Path to Python with torch/diffusers. Set automatically by 'Install AI dependencies', or use a venv path",
+        description="Path to Python with torch/diffusers (only for Local Stable Diffusion)",
         default="",
         subtype="FILE_PATH",
         maxlen=1024,
@@ -82,18 +112,82 @@ class StoryboardAddonPreferences(AddonPreferences):
 
     def draw(self, context):
         layout = self.layout
-        # One-click: install into Blender's Python and set path
         box = layout.box()
-        box.label(text="AI storyboard images (optional)", icon="IMAGE_DATA")
-        op = box.operator("storyboard.install_ai_deps", text="Install AI dependencies (into Blender's Python)")
-        if _get_blender_python_path():
-            box.label(text="Runs once; then Generate will use AI. First run downloads ~4 GB model.", icon="INFO")
+        box.label(text="AI storyboard images", icon="IMAGE_DATA")
+        layout.prop(self, "image_source")
+        if self.image_source == IMAGE_SOURCE_REPLICATE:
+            layout.prop(self, "replicate_api_token")
+            layout.prop(self, "replicate_model")
+            layout.label(text="Token from replicate.com/account/api-tokens. Billing per image.", icon="INFO")
+        elif self.image_source == IMAGE_SOURCE_LOCAL_SD:
+            op = layout.operator("storyboard.install_ai_deps", text="Install AI dependencies (into Blender's Python)")
+            if _get_blender_python_path():
+                layout.label(text="Runs once; first Generate downloads ~4 GB model.", icon="INFO")
+            else:
+                layout.label(text="Use a venv and set 'Python for AI images' below (see README).", icon="INFO")
+            layout.prop(self, "external_python_path")
+            layout.prop(self, "ai_model_id")
         else:
-            box.label(text="Use a venv and set 'Python for AI images' below (see README).", icon="INFO")
-        layout.separator()
-        layout.prop(self, "external_python_path")
-        layout.prop(self, "ai_model_id")
-        layout.label(text="Leave Python path empty for gray placeholder images only.", icon="INFO")
+            layout.label(text="Gray placeholder images only.", icon="INFO")
+
+
+def _run_image_generation_thread(
+    shots,
+    output_dir: str,
+    full_text: str,
+    image_source: str,
+    replicate_token: str,
+    replicate_model: str,
+    python_path: str,
+    script_path: str,
+    model_id: str,
+    use_vse: bool,
+    result_holder: list,
+) -> None:
+    """Run image generation in a thread. Appends (True, (image_paths, output_dir, shots, use_vse)) or (False, error_str)."""
+    try:
+        from .image_gen import generate_images, run_external_ai_generation, run_replicate_api
+        if image_source == IMAGE_SOURCE_REPLICATE and (replicate_token or "").strip():
+            image_paths = run_replicate_api(
+                shots, output_dir,
+                api_token=replicate_token,
+                model=replicate_model or "black-forest-labs/flux-schnell",
+                full_text=full_text,
+            )
+        elif image_source == IMAGE_SOURCE_LOCAL_SD and python_path and os.path.isfile(python_path) and os.path.isfile(script_path):
+            image_paths = run_external_ai_generation(
+                shots, output_dir,
+                python_exe=python_path,
+                script_path=script_path,
+                full_text=full_text,
+                model_id=model_id or "runwayml/stable-diffusion-v1-5",
+            )
+        else:
+            image_paths = generate_images(shots, output_dir)
+        result_holder.append((True, (image_paths, output_dir, shots, use_vse)))
+    except Exception as e:
+        result_holder.append((False, str(e)))
+
+
+def _run_pip_install_thread(py_exec: str, req_path: str, result_holder: list) -> None:
+    """Run pip install in a thread. Appends (success, message) to result_holder when done."""
+    import subprocess
+    try:
+        result = subprocess.run(
+            [py_exec, "-m", "pip", "install", "-r", req_path],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        if result.returncode != 0:
+            err = (result.stderr or result.stdout or "").strip()
+            result_holder.append((False, "pip install failed. Blender's Python may be incompatible with PyTorch. Use a venv instead (see README). " + err[:200]))
+        else:
+            result_holder.append((True, py_exec))
+    except subprocess.TimeoutExpired:
+        result_holder.append((False, "Install timed out. Try running pip manually in a terminal."))
+    except Exception as e:
+        result_holder.append((False, str(e)))
 
 
 class STORYBOARD_OT_install_ai_deps(Operator):
@@ -102,8 +196,10 @@ class STORYBOARD_OT_install_ai_deps(Operator):
     bl_label = "Install AI dependencies"
     bl_options = {"REGISTER"}
 
+    _timer = None
+    _result_holder = None  # list; thread appends (success, message) when done
+
     def execute(self, context):
-        import subprocess
         py_exec = _get_blender_python_path()
         if not py_exec:
             self.report(
@@ -116,40 +212,50 @@ class STORYBOARD_OT_install_ai_deps(Operator):
         if not os.path.isfile(req_path):
             self.report({"ERROR"}, f"Requirements file not found: {req_path}")
             return {"CANCELLED"}
+        self._result_holder = []
+        thread = threading.Thread(target=_run_pip_install_thread, args=(py_exec, req_path, self._result_holder))
+        thread.daemon = True
+        thread.start()
+        wm = context.window_manager
+        wm.storyboard_progress = "Installing AI dependencies..."
         try:
-            result = subprocess.run(
-                [py_exec, "-m", "pip", "install", "-r", req_path],
-                capture_output=True,
-                text=True,
-                timeout=600,
-            )
-        except subprocess.TimeoutExpired:
-            self.report({"ERROR"}, "Install timed out. Try running pip manually in a terminal.")
-            return {"CANCELLED"}
-        except Exception as e:
-            self.report({"ERROR"}, str(e))
-            return {"CANCELLED"}
-        if result.returncode != 0:
-            err = (result.stderr or result.stdout or "").strip()
-            self.report(
-                {"ERROR"},
-                "pip install failed. Blender's Python may be incompatible with PyTorch. Use a venv instead (see README). " + err[:200],
-            )
-            return {"CANCELLED"}
-        prefs = context.preferences.addons[ADDON_ID].preferences
-        prefs.external_python_path = py_exec
-        self.report({"INFO"}, "AI dependencies installed. Path set. Restart Blender, then use Generate.")
-        return {"FINISHED"}
+            wm.progress_begin(0, 0)
+        except Exception:
+            pass
+        self._timer = wm.event_timer_add(0.3, window=context.window)
+        wm.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if event.type != "TIMER":
+            return {"PASS_THROUGH"}
+        if not self._result_holder:
+            return {"RUNNING_MODAL"}
+        wm = context.window_manager
+        wm.event_timer_remove(self._timer)
+        wm.storyboard_progress = ""
+        try:
+            wm.progress_end()
+        except Exception:
+            pass
+        success, message = self._result_holder[0]
+        if success:
+            prefs = context.preferences.addons[ADDON_ID].preferences
+            prefs.external_python_path = message
+            self.report({"INFO"}, "AI dependencies installed. Path set. Restart Blender, then use Generate. Model downloads on first Generate.")
+            return {"FINISHED"}
+        self.report({"ERROR"}, message)
+        return {"CANCELLED"}
 
 
 class StoryboardProps(PropertyGroup):
     """Addon properties stored in scene or window manager."""
 
     scene_description: StringProperty(
-        name="Scene Description",
-        description="Enter scene/shot descriptions (one per line, or separated by ---)",
+        name="Scene descriptions",
+        description="One line or paragraph per shot; use --- to separate. Whole text is used as context for consistent characters and environments",
         default="Wide shot of a forest clearing.\nCharacter walks into frame from the left.\nClose-up of character's face, worried expression.\nCamera pans to show the empty cabin behind them.",
-        maxlen=16384,
+        maxlen=65536,
     )
     use_vse: BoolProperty(
         name="Use VSE Timeline",
@@ -164,15 +270,16 @@ class STORYBOARD_OT_generate(Operator):
     bl_label = "Generate Storyboard"
     bl_options = {"REGISTER", "UNDO"}
 
+    _timer = None
+    _result_holder = None
+
     def execute(self, context):
         from .parser import parse_scene_description
-        from .image_gen import generate_images, run_external_ai_generation
-        from .layout import build_storyboard
 
         props = context.window_manager.storyboard_props
         text = props.scene_description.strip()
         if not text:
-            self.report({"WARNING"}, "Enter a scene description first.")
+            self.report({"WARNING"}, "Enter scene descriptions (one per line or separated by ---).")
             return {"CANCELLED"}
 
         shots = parse_scene_description(text)
@@ -182,26 +289,59 @@ class STORYBOARD_OT_generate(Operator):
 
         output_dir = tempfile.mkdtemp(prefix="blender_storyboard_")
         prefs = context.preferences.addons[ADDON_ID].preferences
+        image_source = (prefs.image_source or IMAGE_SOURCE_PLACEHOLDER)
+        replicate_token = (prefs.replicate_api_token or "").strip()
+        replicate_model = (prefs.replicate_model or "black-forest-labs/flux-schnell").strip()
         python_path = (prefs.external_python_path or "").strip()
         script_path = os.path.join(os.path.dirname(__file__), "standalone_image_gen.py")
+        model_id = (prefs.ai_model_id or "runwayml/stable-diffusion-v1-5").strip()
 
+        self._result_holder = []
+        thread = threading.Thread(
+            target=_run_image_generation_thread,
+            args=(
+                shots, output_dir, text,
+                image_source, replicate_token, replicate_model,
+                python_path, script_path, model_id,
+                props.use_vse, self._result_holder,
+            ),
+        )
+        thread.daemon = True
+        thread.start()
+        wm = context.window_manager
+        wm.storyboard_progress = "Generating storyboard images..."
         try:
-            if python_path and os.path.isfile(python_path) and os.path.isfile(script_path):
-                image_paths = run_external_ai_generation(
-                    shots,
-                    output_dir,
-                    python_exe=python_path,
-                    script_path=script_path,
-                    model_id=(prefs.ai_model_id or "runwayml/stable-diffusion-v1-5").strip(),
-                )
-            else:
-                image_paths = generate_images(shots, output_dir)
-            msg = build_storyboard(shots, image_paths, use_vse=props.use_vse)
+            wm.progress_begin(0, 0)
+        except Exception:
+            pass
+        self._timer = wm.event_timer_add(0.3, window=context.window)
+        wm.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if event.type != "TIMER":
+            return {"PASS_THROUGH"}
+        if not self._result_holder:
+            return {"RUNNING_MODAL"}
+        from .layout import build_storyboard
+        wm = context.window_manager
+        wm.event_timer_remove(self._timer)
+        wm.storyboard_progress = ""
+        try:
+            wm.progress_end()
+        except Exception:
+            pass
+        success, payload = self._result_holder[0]
+        if not success:
+            self.report({"ERROR"}, payload)
+            return {"CANCELLED"}
+        image_paths, output_dir, shots, use_vse = payload
+        try:
+            msg = build_storyboard(shots, image_paths, use_vse=use_vse)
             self.report({"INFO"}, msg)
         except Exception as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
-
         return {"FINISHED"}
 
 
@@ -219,11 +359,54 @@ class STORYBOARD_OT_clear(Operator):
         return {"FINISHED"}
 
 
+# Max length for scene_description (must match StoryboardProps)
+SCENE_DESCRIPTION_MAXLEN = 65536
+
+
+class STORYBOARD_OT_load_text_file(Operator):
+    """Load scene descriptions from a text file (preserves all lines; use when paste only gets first line)."""
+    bl_idname = "storyboard.load_text_file"
+    bl_label = "Load from file"
+    bl_options = {"REGISTER"}
+
+    filter_glob: StringProperty(default="*.txt;*.md", options={"HIDDEN"})
+    filepath: StringProperty(subtype="FILE_PATH")
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        try:
+            with open(self.filepath, "r", encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError as e:
+            self.report({"ERROR"}, f"Could not read file: {e}")
+            return {"CANCELLED"}
+        text = text.strip()
+        if len(text) > SCENE_DESCRIPTION_MAXLEN:
+            text = text[:SCENE_DESCRIPTION_MAXLEN]
+            self.report({"WARNING"}, f"File truncated to {SCENE_DESCRIPTION_MAXLEN} characters.")
+        context.window_manager.storyboard_props.scene_description = text
+        self.report({"INFO"}, "Scene descriptions loaded from file.")
+        return {"FINISHED"}
+
+
 def _draw_storyboard_panel(layout, context):
     """Shared panel content (sidebar Item/View tabs)."""
     wm = context.window_manager
     props = wm.storyboard_props
+    # Show progress when a background task is running
+    progress = getattr(wm, "storyboard_progress", "") or ""
+    if progress:
+        box = layout.box()
+        box.enabled = False
+        row = box.row(align=True)
+        row.label(text="", icon="TIME")
+        row.label(text=progress)
+    layout.label(text="Scene descriptions (one per line or ---)")
     layout.prop(props, "scene_description", text="")
+    layout.operator("storyboard.load_text_file", text="Load from file", icon="FILEBROWSER")
     layout.separator()
     layout.prop(props, "use_vse")
     layout.separator()
@@ -267,9 +450,11 @@ def register():
     bpy.utils.register_class(StoryboardProps)
     bpy.utils.register_class(STORYBOARD_OT_generate)
     bpy.utils.register_class(STORYBOARD_OT_clear)
+    bpy.utils.register_class(STORYBOARD_OT_load_text_file)
     bpy.utils.register_class(STORYBOARD_PT_panel)
     bpy.utils.register_class(STORYBOARD_PT_panel_view)
     bpy.types.WindowManager.storyboard_props = bpy.props.PointerProperty(type=StoryboardProps)
+    bpy.types.WindowManager.storyboard_progress = bpy.props.StringProperty(default="")
     # Add "Storyboard from Text" submenu to top bar (Blender 5: TOPBAR_MT_window / TOPBAR_MT_help)
     global _storyboard_menu_owner
     for menu_name in (
@@ -309,10 +494,12 @@ def unregister():
             pass
     bpy.utils.unregister_class(STORYBOARD_PT_panel)
     bpy.utils.unregister_class(STORYBOARD_PT_panel_view)
+    bpy.utils.unregister_class(STORYBOARD_OT_load_text_file)
     bpy.utils.unregister_class(STORYBOARD_OT_clear)
     bpy.utils.unregister_class(STORYBOARD_OT_generate)
     bpy.utils.unregister_class(StoryboardProps)
     bpy.utils.unregister_class(StoryboardAddonPreferences)
     bpy.utils.unregister_class(STORYBOARD_OT_install_ai_deps)
     bpy.utils.unregister_class(STORYBOARD_MT_main)
+    del bpy.types.WindowManager.storyboard_progress
     del bpy.types.WindowManager.storyboard_props

@@ -102,6 +102,7 @@ def main():
     prefs.external_python_path = py_exec
     print("SUCCESS: AI dependencies installed. Path set in addon preferences.")
     print("Restart Blender, then use Generate in the storyboard panel.")
+    print("The Stable Diffusion model (default: v1-5) downloads automatically on first Generate.")
 
 
 main()

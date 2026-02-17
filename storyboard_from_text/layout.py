@@ -6,6 +6,7 @@ Uses Blender's built-in storyboard workflow when possible (VSE + one scene per s
 with fallback to single-scene grid.
 """
 
+import bmesh
 import os
 import bpy
 from typing import List, Optional
@@ -18,16 +19,28 @@ PANEL_ASPECT = 16 / 9
 PANEL_WIDTH = 3.0  # meters
 PANEL_HEIGHT = PANEL_WIDTH / PANEL_ASPECT
 GRID_SPACING = 6.0  # spacing between panel centers
-CAMERA_DISTANCE = 8.0
+CAMERA_DISTANCE = 4.2
 
 
 def _make_plane_mesh(width: float, height: float) -> bpy.types.Mesh:
-    """Create a plane mesh with given width/height (centered at origin)."""
+    """Create a plane mesh with given width/height (centered at origin) and UV map for image texture."""
     hw, hh = width / 2, height / 2
     verts = [(-hw, -hh, 0), (hw, -hh, 0), (hw, hh, 0), (-hw, hh, 0)]
     faces = [(0, 1, 2, 3)]
     mesh = bpy.data.meshes.new("Storyboard_Plane")
     mesh.from_pydata(verts, [], faces)
+
+    # Add UV map so image textures display correctly (required for Image Texture node)
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    uv_layer = bm.loops.layers.uv.new("UVMap")
+    # UVs: bottom-left (0,0), bottom-right (1,0), top-right (1,1), top-left (0,1)
+    uvs = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    for face in bm.faces:
+        for i, loop in enumerate(face.loops):
+            loop[uv_layer].uv = uvs[i]
+    bm.to_mesh(mesh)
+    bm.free()
     mesh.update()
     return mesh
 
@@ -45,11 +58,21 @@ def _make_material_with_image(image_path: str, mat_name: str) -> bpy.types.Mater
     princ.location = (0, 0)
     tex = nodes.new("ShaderNodeTexImage")
     tex.location = (-300, 0)
-    # Normalize path so Blender can load reliably (e.g. on Windows)
+    # Normalize path: absolute and forward slashes (Blender prefers these on Windows)
     path_abs = os.path.abspath(os.path.normpath(image_path))
-    try:
-        img = bpy.data.images.load(path_abs, check_existing=True)
-    except RuntimeError:
+    path_for_blender = path_abs.replace("\\", "/")
+    img = None
+    if os.path.isfile(path_abs):
+        try:
+            # check_existing=False so we load from this path; reusing existing can point at old temp paths
+            img = bpy.data.images.load(path_for_blender, check_existing=False)
+            if hasattr(img, "reload"):
+                img.reload()
+        except RuntimeError as e:
+            print(f"[Storyboard] Could not load image {path_for_blender}: {e}")
+    else:
+        print(f"[Storyboard] Image file not found: {path_abs}")
+    if img is None:
         img = bpy.data.images.new("placeholder", 1, 1)
     tex.image = img
     links.new(tex.outputs["Color"], princ.inputs["Base Color"])

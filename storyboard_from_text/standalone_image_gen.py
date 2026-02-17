@@ -9,10 +9,14 @@ JSON format:
   {
     "output_dir": "/path/to/output",
     "shots": [ {"index": 1, "label": "1", "description": "Wide shot of a forest" }, ... ],
+    "full_text": "Optional full story text for character/env consistency",
     "width": 512,
     "height": 288,
-    "model_id": "runwayml/stable-diffusion-v1-5"
+    "model_id": "runwayml/stable-diffusion-v1-5",
+    "bw_levels": 4
   }
+  model_id: default v1-5; can use stabilityai/stable-diffusion-2-1 for more detail (more VRAM).
+  bw_levels: 2 = pure B&W, 4 = black + grays + white (more detail, default).
 
 Writes storyboard_shot_001.png, storyboard_shot_002.png, ... into output_dir.
 Exits 0 on success, 1 on error (writes error to stderr).
@@ -21,18 +25,39 @@ Exits 0 on success, 1 on error (writes error to stderr).
 import json
 import os
 import sys
+import traceback
 from pathlib import Path
 
-# Style suffix to steer output toward B&W storyboard look (per SPEC §4.6)
-STYLE_SUFFIX = ", black and white line art, simple storyboard, minimal detail, high contrast, no color"
+# Style suffix: B&W storyboard with more detail (less "minimal" for richer panels)
+STYLE_SUFFIX = ", black and white line art, detailed storyboard sketch, clear composition, good shading, high contrast, no color"
+
+CONTEXT_MAX_CHARS = 500
 
 
-def post_process_bw(pil_image, threshold: int = 128):
-    """Convert to strict B&W: grayscale then threshold (per SPEC §4.6)."""
+def _build_context_prefix(full_text: str) -> str:
+    """Build condensed context from full story text for character/env consistency."""
+    text = (full_text or "").strip().replace("\n", " ").replace("  ", " ")
+    if not text:
+        return ""
+    if len(text) > CONTEXT_MAX_CHARS:
+        text = text[:CONTEXT_MAX_CHARS].rsplit(" ", 1)[0] + " ..."
+    return text
+
+
+def post_process_bw(pil_image, threshold: int = 128, levels: int = 4):
+    """Convert to B&W: grayscale then optional gray levels for more detail.
+    levels=2: pure black/white (threshold). levels=4: black, 2 grays, white (preserves shading).
+    """
     gray = pil_image.convert("L")
-    # Threshold: above -> white (255), below -> black (0)
-    bw = gray.point(lambda x: 255 if x > threshold else 0, mode="L")
-    return bw
+    if levels <= 2:
+        bw = gray.point(lambda x: 255 if x > threshold else 0, mode="L")
+        return bw
+    # Multiple levels: preserve shading (e.g. 4 levels = black, 2 grays, white)
+    step = 256 // levels
+    def quantize(v):
+        band = min(v // step, levels - 1)
+        return int(band * 255 / (levels - 1)) if levels > 1 else 0
+    return gray.point(quantize, mode="L")
 
 
 def main():
@@ -54,9 +79,11 @@ def main():
 
     output_dir = data.get("output_dir")
     shots = data.get("shots", [])
+    full_text = data.get("full_text", "") or ""
     width = int(data.get("width", 512))
     height = int(data.get("height", 288))
     model_id = data.get("model_id", "runwayml/stable-diffusion-v1-5")
+    bw_levels = int(data.get("bw_levels", 4))  # 2 = pure B&W, 4 = black + grays + white (more detail)
 
     if not output_dir or not shots:
         print("JSON must contain 'output_dir' and non-empty 'shots'.", file=sys.stderr)
@@ -85,12 +112,23 @@ def main():
         pipe = pipe.to(device)
     except Exception as e:
         print(f"Failed to load model '{model_id}': {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        print(
+            "\nTroubleshooting: Check internet connection and free disk space (~5 GB for first download). "
+            "If the error persists, try a different model in Blender addon preferences, e.g. runwayml/stable-diffusion-v1-5",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
+    context = _build_context_prefix(full_text)
     for shot in shots:
         idx = shot.get("index", 0)
         desc = (shot.get("description") or "").strip()
-        prompt = f"{desc}{STYLE_SUFFIX}" if desc else f"Storyboard panel{STYLE_SUFFIX}"
+        if context:
+            base = f"Storyboard context: {context}. Shot: {desc}" if desc else f"Storyboard context: {context}. Shot"
+        else:
+            base = desc if desc else "Storyboard panel"
+        prompt = f"{base}{STYLE_SUFFIX}"
 
         try:
             result = pipe(
@@ -105,7 +143,7 @@ def main():
             print(f"Generation failed for shot {idx}: {e}", file=sys.stderr)
             sys.exit(1)
 
-        bw_image = post_process_bw(image, threshold=128)
+        bw_image = post_process_bw(image, threshold=128, levels=bw_levels)
         out_name = f"storyboard_shot_{idx:03d}.png"
         out_path = os.path.join(output_dir, out_name)
         bw_image.save(out_path, "PNG")

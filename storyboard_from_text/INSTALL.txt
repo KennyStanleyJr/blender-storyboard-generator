@@ -1,6 +1,22 @@
-Storyboard from Text — Install AI dependencies
-===============================================
+Storyboard from Text — Install & AI options
+===========================================
 
+RECOMMENDED: REPLICATE API (cloud, no local install)
+----------------------------------------------------
+The addon can use Replicate's cloud API for storyboard images: good quality, pay per image, no GPU or large downloads.
+
+1. Go to https://replicate.com/account/api-tokens and create an API token (sign up if needed).
+2. In Blender: Edit → Preferences → Add-ons → find "Storyboard from Text" → expand it.
+3. Set "Image source" to "Replicate API (cloud)".
+4. Paste your token into "Replicate API token".
+5. Leave "Replicate model" as black-forest-labs/flux-schnell (fast and cheap) or use stability-ai/sdxl for more detail.
+6. Use "Generate" in the storyboard panel as usual. Images are generated in the cloud and converted to B&W storyboard style.
+
+Billing is per image on Replicate; flux-schnell is typically a few cents per image. No local Python or model install required.
+
+
+LOCAL STABLE DIFFUSION (free, runs on your machine)
+---------------------------------------------------
 IF YOU DON'T SEE "INSTALL AI DEPENDENCIES" ANYWHERE (use this method)
 ----------------------------------------------------------------------
 You can install the AI dependencies by running a script. No button or menu needed.
@@ -13,7 +29,7 @@ You can install the AI dependencies by running a script. No button or menu neede
    Or: create a New text buffer and paste in the contents of run_install_ai_deps.py from the addon folder.
 3. Click "Run Script" (or press Alt+P).
 4. Look at the top of the Blender window (Info bar / report area) or the System Console for "SUCCESS" or "ERROR" messages.
-5. If it says SUCCESS: restart Blender, then use "Generate" in the storyboard panel. The first time you generate, the AI model will download (~4 GB).
+5. If it says SUCCESS: restart Blender, then use "Generate" in the storyboard panel. The Install button only installs Python packages; the AI model (Stable Diffusion v1-5 by default, ~4 GB) downloads automatically the first time you click Generate. You can change the model in Edit → Preferences → Add-ons → Storyboard from Text.
 
 If the script says "addon is not enabled": enable "Storyboard from Text" in Edit → Preferences → Add-ons, then run the script again.
 
@@ -32,6 +48,26 @@ WHERE THE BUTTON MIGHT APPEAR (if the addon UI loads)
 • Window or Help (top menu bar) → Storyboard from Text.
 • Edit → Preferences → Add-ons → expand "Storyboard from Text" (click the triangle).
 • 3D View sidebar (N) → Item or View tab → scroll to "Storyboard from Text".
+
+
+REPLICATE API ERRORS
+--------------------
+• "Replicate API token is empty": Set Image source to "Replicate API (cloud)" and enter your token in Preferences.
+• "Replicate API token is invalid": Check your token at replicate.com/account/api-tokens; create a new one if needed.
+• Network/timeout: Ensure you can reach api.replicate.com. Try fewer shots or try again.
+
+
+"FAILED TO LOAD MODEL" WHEN GENERATING (Local Stable Diffusion only)
+--------------------------------------------------------------------
+The model downloads from the internet the first time you generate. If you see "Failed to load model":
+
+1. Check your internet connection and that Hugging Face (huggingface.co) is reachable.
+2. Ensure you have ~5 GB free disk space (model cache is usually under your user folder, e.g. .cache/huggingface/).
+3. Try a different model: in Edit → Preferences → Add-ons → Storyboard from Text, you can set "Stable Diffusion model" to stabilityai/stable-diffusion-2-1 for more detail (needs more VRAM) or keep the default runwayml/stable-diffusion-v1-5.
+4. To see the full error (e.g. timeout, SSL, or permission): run the generator from a command prompt so stderr is visible:
+   - After a failed Generate, open the folder shown in Blender's temp path, find storyboard_gen_request.json.
+   - Run: "<your Python for AI images>\python.exe" "<addon_folder>\standalone_image_gen.py" "<path_to>\storyboard_gen_request.json"
+   - The full error and troubleshooting line will print in the terminal.
 
 
 IF THE ADDON SEEMS BROKEN
